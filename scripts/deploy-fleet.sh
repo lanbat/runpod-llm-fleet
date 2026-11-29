@@ -4,14 +4,30 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-API="https://rest.runpod.io/v1"
+# RunPod REST API v2 (v1 at rest.runpod.io no longer resolves). Docs: https://docs.runpod.io/api-reference-v2
+API="https://api.runpod.io/v2"
 
 CODING_ENDPOINT_ID="h8ins1a7nls350"
 HA_ENDPOINT_ID="0y3ptl2r9oachs"
+# chat-heretic endpoint (created via v2 API).
+GEMMA_ENDPOINT_ID="m09zv8ron7qxpc"
 
 CODING_VLLM_IMAGE="runpod/worker-v1-vllm:v2.27.0"
 HA_VLLM_IMAGE="runpod/worker-v1-vllm:v2.27.0"
 GPU_TYPES='["NVIDIA L40", "NVIDIA L40S", "NVIDIA RTX A6000"]'
+# v2 selects GPUs by pool (GET /v2/catalog/gpus). Same 48GB pools + exclusions as the other
+# fleet endpoints; FP8 31B (~31GB weights) fits there. AMPERE_80 (A100 80GB) is the OOM fallback.
+GEMMA_GPU_JSON='{"pools":["ADA_48_PRO","AMPERE_48","AMPERE_80"],"excludedTypes":["NVIDIA RTX 6000 Ada Generation","NVIDIA A40"],"count":1,"minCudaVersion":"12.0"}'
+
+# endpoint-scaling.json keeps its flat (v1-era) keys; translate to the v2 request shape.
+scaling_v2() {
+  jq -c '{
+    workers: {min: .workersMin, max: .workersMax, idleTimeout: .idleTimeout},
+    scaling: {type: .scalerType, queueDelay: .scalerValue},
+    flashboot: (if .flashboot then "FLASHBOOT" else "OFF" end),
+    timeout: .executionTimeoutMs
+  }' "$1"
+}
 
 require_key() {
   if [ -z "${RUNPOD_API_KEY:-}" ]; then
@@ -33,9 +49,9 @@ create_template() {
   local resp
   resp=$(auth -X POST "$API/templates" -d "{
     \"name\": \"$name\",
-    \"imageName\": \"$image\",
-    \"isServerless\": true,
-    \"containerDiskInGb\": $disk_gb,
+    \"image\": \"$image\",
+    \"serverless\": true,
+    \"disk\": $disk_gb,
     \"env\": $env_json
   }")
   if ! echo "$resp" | jq -e '.id' >/dev/null 2>&1; then
@@ -49,10 +65,10 @@ apply_endpoint_scaling() {
   local endpoint_id="$1"
   local scaling_file="$2"
   local patch
-  patch=$(jq -c --arg id "$endpoint_id" '.' "$scaling_file")
+  patch=$(scaling_v2 "$scaling_file")
   echo "Applying serverless scaling from $scaling_file:"
   echo "$patch" | jq .
-  auth -X PATCH "$API/endpoints/$endpoint_id" -d "$patch" | jq .
+  auth -X PATCH "$API/serverless/$endpoint_id" -d "$patch" | jq .
 }
 
 update_endpoint() {
@@ -60,10 +76,10 @@ update_endpoint() {
   local template_id="$2"
   local scaling_file="$3"
   local patch
-  patch=$(jq -c --arg tid "$template_id" '. + {templateId: $tid}' "$scaling_file")
+  patch=$(scaling_v2 "$scaling_file" | jq -c --arg tid "$template_id" '. + {templateId: $tid}')
   echo "Updating endpoint $endpoint_id (template + serverless scaling):"
   echo "$patch" | jq .
-  auth -X PATCH "$API/endpoints/$endpoint_id" -d "$patch" | jq .
+  auth -X PATCH "$API/serverless/$endpoint_id" -d "$patch" | jq .
 }
 
 wait_for_worker() {
@@ -193,16 +209,54 @@ print(json.dumps({
   echo "HA endpoint ready. Update models/home-assistant/README.md template id to: $template_id"
 }
 
+deploy_chat_heretic() {
+  echo "=== Deploy chat-heretic: coder3101/gemma-4-31B-it-heretic (FP8 on the fly) ==="
+  local env_json template_id
+  env_json=$(python3 - <<'PYEOF'
+import json
+print(json.dumps({
+    "MODEL_NAME": "coder3101/gemma-4-31B-it-heretic",
+    "QUANTIZATION": "fp8",
+    "MAX_MODEL_LEN": "32768",
+    "GPU_MEMORY_UTILIZATION": "0.9",
+    "MAX_NUM_SEQS": "2",
+    # Gemma 4 is a *ForConditionalGeneration wrapper; load the text tower only.
+    "VLLM_EXTRA_ARGS": "--language-model-only",
+    "OPENAI_SERVED_MODEL_NAME_OVERRIDE": "gemma-4-31b-heretic",
+}))
+PYEOF
+)
+  template_id=$(create_template "chat-heretic-vllm-$(date +%Y%m%d-%H%M%S)" "$env_json" "$CODING_VLLM_IMAGE" 100)
+  [ -n "$template_id" ] || { echo "Failed to create chat-heretic template" >&2; exit 1; }
+  echo "Created template: $template_id"
+  if [ -z "$GEMMA_ENDPOINT_ID" ]; then
+    local body resp
+    body=$(scaling_v2 "$ROOT/models/chat-heretic/endpoint-scaling.json" \
+      | jq -c --arg tid "$template_id" --argjson gpu "$GEMMA_GPU_JSON" \
+        '. + {name: "chat-heretic", type: "QUEUE", templateId: $tid, gpu: $gpu}')
+    resp=$(auth -X POST "$API/serverless" -d "$body")
+    GEMMA_ENDPOINT_ID=$(echo "$resp" | jq -r '.id // empty')
+    [ -n "$GEMMA_ENDPOINT_ID" ] || { echo "Endpoint creation failed: $resp" >&2; exit 1; }
+    echo "Created endpoint: $GEMMA_ENDPOINT_ID  <-- set GEMMA_ENDPOINT_ID in this script and models/chat-heretic/run_tests.sh"
+  else
+    update_endpoint "$GEMMA_ENDPOINT_ID" "$template_id" "$ROOT/models/chat-heretic/endpoint-scaling.json"
+  fi
+  wait_for_worker "$GEMMA_ENDPOINT_ID" "gemma-4-31b-heretic" 1800
+  echo "chat-heretic ready. Update models/chat-heretic/README.md template id to: $template_id"
+}
+
 sync_scaling() {
   echo "=== Sync RunPod serverless scaling (no template redeploy) ==="
   apply_endpoint_scaling "$CODING_ENDPOINT_ID" "$ROOT/models/coding-agent/endpoint-scaling.json"
   apply_endpoint_scaling "$HA_ENDPOINT_ID" "$ROOT/models/home-assistant/endpoint-scaling.json"
+  [ -z "$GEMMA_ENDPOINT_ID" ] || apply_endpoint_scaling "$GEMMA_ENDPOINT_ID" "$ROOT/models/chat-heretic/endpoint-scaling.json"
 }
 
 verify_only() {
   echo "=== Verify existing endpoints (no redeploy) ==="
   smoke_chat "$CODING_ENDPOINT_ID" "qwen3.8-27b" 1800
   smoke_chat "$HA_ENDPOINT_ID" "qwen3-8b-ha"
+  [ -z "$GEMMA_ENDPOINT_ID" ] || smoke_chat "$GEMMA_ENDPOINT_ID" "gemma-4-31b-heretic" 1800
 }
 
 install_opencode_config() {
@@ -214,6 +268,9 @@ run_tests() {
   echo "=== Run regression suites ==="
   (cd "$ROOT/models/home-assistant" && ./run_tests.sh)
   (cd "$ROOT/models/coding-agent" && ./run_tests.sh)
+  if [ -n "$GEMMA_ENDPOINT_ID" ]; then
+    (cd "$ROOT/models/chat-heretic" && GEMMA_ENDPOINT_ID="$GEMMA_ENDPOINT_ID" ./run_tests.sh)
+  fi
 }
 
 usage() {
@@ -224,6 +281,7 @@ Commands:
   all                 Deploy both endpoints + install opencode config + run tests
   coding              Deploy Qwen3.8-27B-FP8 to coding-agent endpoint
   home-assistant      Refresh Qwen3-8B-AWQ on home-assistant endpoint
+  chat-heretic        Deploy Gemma 4 31B Heretic (creates the endpoint on first run; NOT part of 'all')
   verify              Smoke-test existing endpoints only
   scaling             Apply endpoint-scaling.json to RunPod (no redeploy)
   opencode            Install opencode config + sync RUNPOD.key
@@ -245,6 +303,7 @@ main() {
       ;;
     coding) deploy_coding_agent ;;
     home-assistant) refresh_home_assistant ;;
+    chat-heretic) deploy_chat_heretic ;;
     verify) verify_only ;;
     scaling) sync_scaling ;;
     opencode) install_opencode_config ;;

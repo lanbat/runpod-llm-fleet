@@ -56,19 +56,28 @@ wait_workers_cleared() {
   return 1
 }
 
+scaling_v2() {
+  jq -c '{
+    workers: {min: .workersMin, max: .workersMax, idleTimeout: .idleTimeout},
+    scaling: {type: .scalerType, queueDelay: .scalerValue},
+    flashboot: (if .flashboot then "FLASHBOOT" else "OFF" end),
+    timeout: .executionTimeoutMs
+  }' "$1"
+}
+
 cycle_workers() {
-  local api="https://rest.runpod.io/v1/endpoints/${ENDPOINT_ID}"
+  local api="https://api.runpod.io/v2/serverless/${ENDPOINT_ID}"
   local scaling_file="$ROOT/models/home-assistant/endpoint-scaling.json"
   echo "Cycling workers (workersMax 0 → configured max)..."
   curl -sS -X PATCH "$api" \
     -H "Authorization: Bearer $RUNPOD_API_KEY" \
     -H "Content-Type: application/json" \
-    -d '{"workersMax":0}' >/dev/null
+    -d '{"workers":{"max":0}}' >/dev/null
   wait_workers_cleared || true
   curl -sS -X PATCH "$api" \
     -H "Authorization: Bearer $RUNPOD_API_KEY" \
     -H "Content-Type: application/json" \
-    -d "$(jq -c '.' "$scaling_file")" >/dev/null
+    -d "$(scaling_v2 "$scaling_file")" >/dev/null
 }
 
 warmup_sync() {

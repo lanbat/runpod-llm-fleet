@@ -1,0 +1,54 @@
+# chat-heretic — Gemma 4 31B Heretic (abliterated)
+
+**Purpose:** general and relationship-advice chat on a model with refusals removed.
+Consumed by any OpenAI-compatible client.
+
+## Status
+Endpoint created 2026-11-29 via the RunPod REST v2 API (`./scripts/deploy-fleet.sh chat-heretic`).
+Verified 2026-11-29: first cold start succeeded on `v2.27.0` with `--language-model-only` (the
+`*ForConditionalGeneration` risk below did not materialize) and `run_tests.sh` passed 5/5.
+
+## Current model
+`coder3101/gemma-4-31B-it-heretic` — a community build (not Google) made with Heretic
+v1.2.0 using Arbitrary-Rank Ablation. Its card reports KL divergence 0.043 vs. the original
+and refusals dropping from 99/100 to 15/100. Fallback with the same method:
+`llmfan46/gemma-4-31B-it-uncensored-heretic`.
+
+Served as `gemma-4-31b-heretic`, FP8 quantized at load (`QUANTIZATION=fp8`), 32k context (`MAX_NUM_SEQS=2`).
+
+Context gotcha: vLLM returns HTTP 400 when prompt + `max_tokens` exceeds `MAX_MODEL_LEN`, and RunPod
+reports that as "the worker failed this request". It was hit at the original 16k setting by
+opencode's system prompt + tools; the fix is a tool-less opencode agent plus the 32k context.
+
+## Relationship-advice quality
+No published eval compares abliterated/Heretic models on relationship advice or empathy.
+Abliteration can shift behavior and capability unpredictably (reported capability changes
+range from slight gains to double-digit losses depending on tool and architecture), and
+removing refusals also removes safety behavior. The suite's `advice_quality` check only
+verifies the model engages; read the printed reply to judge it, and A/B against another
+fleet model for a real comparison.
+
+## Scaling
+Scale-to-zero (`workersMin 0`, `workersMax 1`, `idleTimeout 600`). Expect a multi-minute
+cold start; see the sync-route gotcha in the root `CLAUDE.md`.
+
+## Risks
+- Gemma 4 is a `*ForConditionalGeneration` wrapper; an earlier Gemma-4 attempt crash-looped
+  on `v2.25.1`. This uses `v2.27.0` with `--language-model-only`. If it never goes ready,
+  submit an async `/run` job and read `startup_error` from `/status/<id>`.
+- BF16 is ~62GB. FP8 should fit 48GB at 32k context (est. ~3.5GB KV per full-length sequence); if it OOMs, drop `MAX_MODEL_LEN` or
+  restrict the endpoint to the 80GB GPU types.
+
+## Live RunPod resources
+- Endpoint ID: `m09zv8ron7qxpc`
+- Template ID: `lfr1587b8u` (32k context; replaced `jwoxfs3mk1`, the original 16k template, which is now unused)
+- Image: `runpod/worker-v1-vllm:v2.27.0`
+- GPU pools: `ADA_48_PRO`, `AMPERE_48`, `AMPERE_80` (excluding RTX 6000 Ada and A40, as on the other endpoints)
+- FlashBoot: **off** — the account's plan allows only 3 FlashBoot endpoints and 5 already use it
+
+## Testing
+```bash
+export RUNPOD_API_KEY=<key>
+cd models/chat-heretic
+./run_tests.sh
+```
