@@ -37,19 +37,28 @@ is_wedged() {
   [ "$running" != "0" ] && [ "$ready" = "0" ]
 }
 
+scaling_v2() {
+  jq -c '{
+    workers: {min: .workersMin, max: .workersMax, idleTimeout: .idleTimeout},
+    scaling: {type: .scalerType, queueDelay: .scalerValue},
+    flashboot: (if .flashboot then "FLASHBOOT" else "OFF" end),
+    timeout: .executionTimeoutMs
+  }' "$1"
+}
+
 cycle_workers() {
-  local api="https://rest.runpod.io/v1/endpoints/${ENDPOINT_ID}"
+  local api="https://api.runpod.io/v2/serverless/${ENDPOINT_ID}"
   local scaling_file="$ROOT/models/coding-agent/endpoint-scaling.json"
   echo "Cycling workers (workersMax 0 → 1) to clear wedged pod..."
   curl -sS -X PATCH "$api" \
     -H "Authorization: Bearer $RUNPOD_API_KEY" \
     -H "Content-Type: application/json" \
-    -d '{"workersMax":0}' | jq -r '.workersMax // "patched"' | xargs -I{} echo "  workersMax={}"
+    -d '{"workers":{"max":0}}' | jq -r '.workers.max // "patched"' | xargs -I{} echo "  workersMax={}"
   sleep 20
   curl -sS -X PATCH "$api" \
     -H "Authorization: Bearer $RUNPOD_API_KEY" \
     -H "Content-Type: application/json" \
-    -d "$(jq -c '.' "$scaling_file")" | jq -r '.workersMax // "patched"' | xargs -I{} echo "  workersMax={}"
+    -d "$(scaling_v2 "$scaling_file")" | jq -r '.workers.max // "patched"' | xargs -I{} echo "  workersMax={}"
 }
 
 warmup_sync() {
