@@ -52,10 +52,13 @@ else
 fi
 
 MONOREPO_CONFIG="/home/traph/projects/lanbat/.opencode/opencode.json"
-if [ -f "$MONOREPO_CONFIG" ]; then
-  pass "lanbat monorepo config exists ($MONOREPO_CONFIG)"
-else
-  fail "lanbat monorepo config missing ($MONOREPO_CONFIG)"
+# Maintainer-only layout; skip on machines where the monorepo isn't checked out.
+if [ -d "$(dirname "$(dirname "$MONOREPO_CONFIG")")" ]; then
+  if [ -f "$MONOREPO_CONFIG" ]; then
+    pass "lanbat monorepo config exists ($MONOREPO_CONFIG)"
+  else
+    fail "lanbat monorepo config missing ($MONOREPO_CONFIG)"
+  fi
 fi
 
 if [ -f "$ROOT/.opencode/opencode.json" ]; then
@@ -65,10 +68,11 @@ if [ -f "$ROOT/.opencode/opencode.json" ]; then
   else
     pass "project default agent is not a subagent"
   fi
-  if grep -q '"disable": true' "$ROOT/.opencode/opencode.json" && grep -q '"plan_enter": "deny"' "$ROOT/.opencode/opencode.json"; then
-    pass "project config disables plan mode"
+  # Plan agent is intentionally enabled in this repo; the build agent must not be able to enter plan mode.
+  if grep -q '"plan_enter": "deny"' "$ROOT/.opencode/opencode.json"; then
+    pass "project build agent denies plan_enter"
   else
-    fail "project config should disable plan agent and deny plan_enter ($ROOT/.opencode/opencode.json)"
+    fail "project build agent should deny plan_enter ($ROOT/.opencode/opencode.json)"
   fi
 else
   fail "project config missing ($ROOT/.opencode/opencode.json)"
