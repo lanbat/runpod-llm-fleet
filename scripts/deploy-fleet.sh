@@ -112,7 +112,7 @@ smoke_chat() {
     echo "  smoke attempt $attempt (${elapsed}s elapsed, ready=$ready)..."
     local extra=""
     # Thinking models spend max_tokens on reasoning before "pong"; turn it off for the smoke test.
-    if [ "$model" = "qwen3-8b-ha" ] || [ "$model" = "qwen3.8-27b" ]; then
+    if [ "$model" = "qwen3-8b-ha" ] || [ "$model" = "qwen3.8-27b" ] || [ "$model" = "gemma-4-31b-heretic" ]; then
       extra=',"chat_template_kwargs":{"enable_thinking":false}'
     fi
     # Cold starts (scale-to-zero) can take several minutes — allow long per-attempt waits.
@@ -221,7 +221,13 @@ print(json.dumps({
     "GPU_MEMORY_UTILIZATION": "0.9",
     "MAX_NUM_SEQS": "2",
     # Gemma 4 is a *ForConditionalGeneration wrapper; load the text tower only.
-    "VLLM_EXTRA_ARGS": "--language-model-only",
+    # gemma4 parser moves <|channel>thought...<channel|> into message.reasoning (opencode
+    # renders that as a thinking block); thinking is on by default via the chat-template kwarg.
+    "REASONING_PARSER": "gemma4",
+    "ENABLE_AUTO_TOOL_CHOICE": "true",
+    "TOOL_CALL_PARSER": "gemma4",
+    "VLLM_EXTRA_ARGS": "--language-model-only --default-chat-template-kwargs '"
+        + json.dumps({"enable_thinking": True}) + "'",
     "OPENAI_SERVED_MODEL_NAME_OVERRIDE": "gemma-4-31b-heretic",
 }))
 PYEOF
