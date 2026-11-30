@@ -87,13 +87,13 @@ curl -s "${AUTH[@]}" https://rest.runpod.io/v1/endpoints \
 
 Fleet defaults (`models/*/endpoint-scaling.json`):
 
-| Field | coding-agent | home-assistant | Effect |
-|-------|--------------|----------------|--------|
-| `workersMin` | `0` | `0` | Scale-to-zero — no GPU cost while idle |
-| `workersMax` | `1` | `1` | At most one worker |
-| `idleTimeout` | `600` | `300` | Seconds before idle worker shuts down |
-| `scalerType` | `QUEUE_DELAY` | `QUEUE_DELAY` | Scale up when queue delay exceeds threshold |
-| `scalerValue` | `4` | `4` | Queue-delay threshold (seconds) |
+| Field | coding-agent | home-assistant | chat-heretic | Effect |
+|-------|--------------|----------------|--------------|--------|
+| `workersMin` | `0` | `0` | `0` | Scale-to-zero — no GPU cost while idle |
+| `workersMax` | `1` | `1` | `1` | At most one worker |
+| `idleTimeout` | `600` | `300` | `600` | Seconds before idle worker shuts down |
+| `scalerType` | `QUEUE_DELAY` | `QUEUE_DELAY` | `QUEUE_DELAY` | Scale up when queue delay exceeds threshold |
+| `scalerValue` | `4` | `4` | `4` | Queue-delay threshold (seconds) |
 
 Notes on the fields most worth tuning:
 
