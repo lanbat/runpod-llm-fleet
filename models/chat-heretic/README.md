@@ -6,7 +6,7 @@ Consumed by any OpenAI-compatible client.
 ## Status
 Endpoint created 2026-11-29 via the RunPod REST v2 API (`./scripts/deploy-fleet.sh chat-heretic`).
 Verified 2026-11-29: first cold start succeeded on `v2.27.0` with `--language-model-only` (the
-`*ForConditionalGeneration` risk below did not materialize) and `run_tests.sh` passed 5/5.
+`*ForConditionalGeneration` risk below did not materialize) and `run_tests.sh` passed 5/5; after the reasoning-parser redeploy it passes 8/8.
 
 ## Current model
 `coder3101/gemma-4-31B-it-heretic` — a community build (not Google) made with Heretic
@@ -15,6 +15,18 @@ and refusals dropping from 99/100 to 15/100. Fallback with the same method:
 `llmfan46/gemma-4-31B-it-uncensored-heretic`.
 
 Served as `gemma-4-31b-heretic`, FP8 quantized at load (`QUANTIZATION=fp8`), 32k context (`MAX_NUM_SEQS=2`).
+
+## Thinking and reasoning
+Redeployed 2026-11-30 with `REASONING_PARSER=gemma4`, `ENABLE_AUTO_TOOL_CHOICE=true`,
+`TOOL_CALL_PARSER=gemma4` and `--default-chat-template-kwargs '{"enable_thinking": true}'`.
+- Before this, thoughts came back inline in `content` as `<|channel>thought … <channel|>`
+  and opencode showed them as plain text. The parser moves them to `message.reasoning`, which
+  opencode renders as a thinking block (`reasoning: true` on the model in `opencode.jsonc`).
+- Thinking is **on by default**, so short `max_tokens` budgets get spent on reasoning and
+  `content` comes back `null` with `finish_reason: length`. The smoke test and `run_tests.sh`
+  send `chat_template_kwargs.enable_thinking=false` for one-word replies.
+- Tool-call parsing is enabled on the endpoint but untested; the opencode `gemma-advice` agent
+  still sends no tools because the 32k context is too small for opencode's tool-laden prompt.
 
 Context gotcha: vLLM returns HTTP 400 when prompt + `max_tokens` exceeds `MAX_MODEL_LEN`, and RunPod
 reports that as "the worker failed this request". It was hit at the original 16k setting by
@@ -41,7 +53,7 @@ cold start; see the sync-route gotcha in the root `CLAUDE.md`.
 
 ## Live RunPod resources
 - Endpoint ID: `m09zv8ron7qxpc`
-- Template ID: `lfr1587b8u` (32k context; replaced `jwoxfs3mk1`, the original 16k template, which is now unused)
+- Template ID: created 2026-11-30 by `deploy-fleet.sh chat-heretic` (reasoning/tool parsers; replaced `lfr1587b8u`) — read the current ID from the endpoint in the RunPod console
 - Image: `runpod/worker-v1-vllm:v2.27.0`
 - GPU pools: `ADA_48_PRO`, `AMPERE_48`, `AMPERE_80` (excluding RTX 6000 Ada and A40, as on the other endpoints)
 - FlashBoot: **off** — the account's plan allows only 3 FlashBoot endpoints and 5 already use it

@@ -12,7 +12,7 @@ This repository contains configuration and test suites for LLMs hosted on RunPod
 Each LLM purpose has its own directory under `models/`:
 - `models/coding-agent` - Qwen3.8-27B (official FP8)
 - `models/home-assistant` - Qwen3-8B (AWQ)
-- `models/chat-heretic` - Gemma 4 31B Heretic (abliterated, FP8 on the fly) — not yet deployed
+- `models/chat-heretic` - Gemma 4 31B Heretic (abliterated, FP8 on the fly)
 
 ## Installation Instructions
 
