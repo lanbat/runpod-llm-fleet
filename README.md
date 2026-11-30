@@ -20,6 +20,7 @@ endpoint is the voice and conversation agent for [lanbat/nixconf](https://github
 |---------|-----------|-------|----------|---------|
 | Coding assistant backend | [`models/coding-agent`](models/coding-agent/README.md) | Qwen3.8-27B (FP8) | [opencode](https://opencode.ai/) | Scale-to-zero |
 | Home Assistant conversation agent | [`models/home-assistant`](models/home-assistant/README.md) | Qwen3-8B (AWQ) | Home Assistant | Scale-to-zero |
+| General / relationship-advice chat (uncensored) | [`models/chat-heretic`](models/chat-heretic/README.md) | Gemma 4 31B Heretic (abliterated) | Any OpenAI client | Scale-to-zero |
 
 ## Why this setup
 
@@ -50,6 +51,7 @@ echo 'export RUNPOD_API_KEY="rpa_..."' > ~/.config/envman/RUNPOD.env
 # Deploy or refresh the endpoints, install the opencode config, run the smoke tests
 ./scripts/deploy-fleet.sh all      # both endpoints
 ./scripts/deploy-fleet.sh coding   # coding endpoint only
+./scripts/deploy-fleet.sh chat-heretic  # Gemma 4 31B Heretic (not in 'all'; creates the endpoint on first run)
 ./scripts/deploy-fleet.sh verify   # smoke-test without redeploying
 ```
 
