@@ -14,7 +14,7 @@ v1.2.0 using Arbitrary-Rank Ablation. Its card reports KL divergence 0.043 vs. t
 and refusals dropping from 99/100 to 15/100. Fallback with the same method:
 `llmfan46/gemma-4-31B-it-uncensored-heretic`.
 
-Served as `gemma-4-31b-heretic`, FP8 quantized at load (`QUANTIZATION=fp8`), 32k context (`MAX_NUM_SEQS=2`).
+Served as `gemma-4-31b-heretic`, FP8 quantized at load (`QUANTIZATION=fp8`), 64k context (`MAX_MODEL_LEN=65536`, `KV_CACHE_DTYPE=fp8`, `MAX_NUM_SEQS=1`). Verified 2026-12-01: a 50,024-token prompt answered correctly on a 48GB card (cold start 4.5 min).
 
 ## Thinking and reasoning
 Redeployed 2026-11-30 with `REASONING_PARSER=gemma4`, `ENABLE_AUTO_TOOL_CHOICE=true`,
@@ -25,12 +25,13 @@ Redeployed 2026-11-30 with `REASONING_PARSER=gemma4`, `ENABLE_AUTO_TOOL_CHOICE=t
 - Thinking is **on by default**, so short `max_tokens` budgets get spent on reasoning and
   `content` comes back `null` with `finish_reason: length`. The smoke test and `run_tests.sh`
   send `chat_template_kwargs.enable_thinking=false` for one-word replies.
-- Tool-call parsing is enabled on the endpoint but untested; the opencode `gemma-advice` agent
-  still sends no tools because the 32k context is too small for opencode's tool-laden prompt.
+- Tool-call parsing is enabled on the endpoint. The opencode `gemma-advice` agent sends no tools
+  (chat only); `build` can read/write files, but a session that re-reads large files is limited by
+  the 64k window, so work one document at a time.
 
 Context gotcha: vLLM returns HTTP 400 when prompt + `max_tokens` exceeds `MAX_MODEL_LEN`, and RunPod
 reports that as "the worker failed this request". It was hit at the original 16k setting by
-opencode's system prompt + tools; the fix is a tool-less opencode agent plus the 32k context.
+opencode's system prompt + tools; the fix is a tool-less opencode agent plus the larger (now 64k) context.
 
 ## Relationship-advice quality
 No published eval compares abliterated/Heretic models on relationship advice or empathy.
@@ -48,7 +49,7 @@ cold start; see the sync-route gotcha in the root `CLAUDE.md`.
 - Gemma 4 is a `*ForConditionalGeneration` wrapper; an earlier Gemma-4 attempt crash-looped
   on `v2.25.1`. This uses `v2.27.0` with `--language-model-only`. If it never goes ready,
   submit an async `/run` job and read `startup_error` from `/status/<id>`.
-- BF16 is ~62GB. FP8 should fit 48GB at 32k context (est. ~3.5GB KV per full-length sequence); if it OOMs, drop `MAX_MODEL_LEN` or
+- BF16 is ~62GB. FP8 weights (~31GB) plus an fp8 KV cache fit 48GB at 64k with a single sequence (confirmed); for 98k+ or more concurrency, or if it OOMs, drop `MAX_MODEL_LEN` or
   restrict the endpoint to the 80GB GPU types.
 
 ## Live RunPod resources

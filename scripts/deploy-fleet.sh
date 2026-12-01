@@ -217,9 +217,13 @@ import json
 print(json.dumps({
     "MODEL_NAME": "coder3101/gemma-4-31B-it-heretic",
     "QUANTIZATION": "fp8",
-    "MAX_MODEL_LEN": "32768",
-    "GPU_MEMORY_UTILIZATION": "0.9",
-    "MAX_NUM_SEQS": "2",
+    # 64k fits a 48GB card only with an fp8 KV cache and a single sequence
+    # (weights ~31GB + ~7GB bf16 KV for 64k; fp8 KV halves that). If vLLM refuses to start,
+    # fall back to 49152, or switch the GPU pool to AMPERE_80 for 98k+.
+    "MAX_MODEL_LEN": "65536",
+    "KV_CACHE_DTYPE": "fp8",
+    "GPU_MEMORY_UTILIZATION": "0.92",
+    "MAX_NUM_SEQS": "1",
     # Gemma 4 is a *ForConditionalGeneration wrapper; load the text tower only.
     # gemma4 parser moves <|channel>thought...<channel|> into message.reasoning (opencode
     # renders that as a thinking block); thinking is on by default via the chat-template kwarg.
