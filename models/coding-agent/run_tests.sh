@@ -4,7 +4,7 @@
 # opencode + sqlite3 + python3 on PATH.
 set -u
 
-ENDPOINT_ID="h8ins1a7nls350"
+ENDPOINT_ID="${CODING_ENDPOINT_ID:-h8ins1a7nls350}"
 BASE="https://api.runpod.ai/v2/${ENDPOINT_ID}"
 MODEL="qwen3.8-27b"
 OC_MODEL="runpod/${MODEL}"
