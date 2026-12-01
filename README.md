@@ -71,6 +71,17 @@ See [`docs/runpod-setup.md`](docs/runpod-setup.md) for standing up a new RunPod
 serverless endpoint from scratch (template + endpoint creation via the REST API) —
 needed when adding a new purpose to the fleet or rebuilding an existing endpoint.
 
+`scripts/deploy-fleet.sh` defaults to the maintainer's endpoint IDs, which won't exist on your
+RunPod account. To deploy to your own, set the ID via the environment — either an existing
+endpoint, or an empty value to have the script create one (it prints the new ID to reuse):
+
+```bash
+CODING_ENDPOINT_ID= ./scripts/deploy-fleet.sh coding      # create a new coding-agent endpoint
+export CODING_ENDPOINT_ID=<printed id>                    # reuse it on later runs / run_tests.sh
+```
+
+The same applies to `HA_ENDPOINT_ID` (`home-assistant`) and `GEMMA_ENDPOINT_ID` (`chat-heretic`).
+
 ## Running Tests
 
 Navigate to a specific model directory and run the test suite:

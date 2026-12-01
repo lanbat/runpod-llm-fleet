@@ -7,17 +7,22 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # RunPod REST API v2 (v1 at rest.runpod.io no longer resolves). Docs: https://docs.runpod.io/api-reference-v2
 API="https://api.runpod.io/v2"
 
-CODING_ENDPOINT_ID="h8ins1a7nls350"
-HA_ENDPOINT_ID="0y3ptl2r9oachs"
+# Endpoint IDs default to the maintainer's account. Override from the environment to use your own:
+#   CODING_ENDPOINT_ID=<id> ./scripts/deploy-fleet.sh coding
+# or set one to the empty string to have the script create a new endpoint on your account
+# (it prints the new ID; export it for later runs):
+#   CODING_ENDPOINT_ID= ./scripts/deploy-fleet.sh coding
+CODING_ENDPOINT_ID="${CODING_ENDPOINT_ID-h8ins1a7nls350}"
+HA_ENDPOINT_ID="${HA_ENDPOINT_ID-0y3ptl2r9oachs}"
 # chat-heretic endpoint (created via v2 API).
-GEMMA_ENDPOINT_ID="m09zv8ron7qxpc"
+GEMMA_ENDPOINT_ID="${GEMMA_ENDPOINT_ID-m09zv8ron7qxpc}"
 
 CODING_VLLM_IMAGE="runpod/worker-v1-vllm:v2.27.0"
 HA_VLLM_IMAGE="runpod/worker-v1-vllm:v2.27.0"
 GPU_TYPES='["NVIDIA L40", "NVIDIA L40S", "NVIDIA RTX A6000"]'
 # v2 selects GPUs by pool (GET /v2/catalog/gpus). Same 48GB pools + exclusions as the other
 # fleet endpoints; FP8 31B (~31GB weights) fits there. AMPERE_80 (A100 80GB) is the OOM fallback.
-GEMMA_GPU_JSON='{"pools":["ADA_48_PRO","AMPERE_48","AMPERE_80"],"excludedTypes":["NVIDIA RTX 6000 Ada Generation","NVIDIA A40"],"count":1,"minCudaVersion":"12.0"}'
+ENDPOINT_GPU_JSON='{"pools":["ADA_48_PRO","AMPERE_48","AMPERE_80"],"excludedTypes":["NVIDIA RTX 6000 Ada Generation","NVIDIA A40"],"count":1,"minCudaVersion":"12.0"}'
 
 # endpoint-scaling.json keeps its flat (v1-era) keys; translate to the v2 request shape.
 scaling_v2() {
@@ -71,15 +76,65 @@ apply_endpoint_scaling() {
   auth -X PATCH "$API/serverless/$endpoint_id" -d "$patch" | jq .
 }
 
+# Print a RunPod API error response (they look like {"detail":..., "status":404, "title":...}).
+api_fail() {
+  echo "RunPod API error: $1" >&2
+  echo "$2" >&2
+}
+
 update_endpoint() {
   local endpoint_id="$1"
   local template_id="$2"
   local scaling_file="$3"
-  local patch
+  local patch resp
   patch=$(scaling_v2 "$scaling_file" | jq -c --arg tid "$template_id" '. + {templateId: $tid}')
   echo "Updating endpoint $endpoint_id (template + serverless scaling):"
   echo "$patch" | jq .
-  auth -X PATCH "$API/serverless/$endpoint_id" -d "$patch" | jq .
+  resp=$(auth -X PATCH "$API/serverless/$endpoint_id" -d "$patch")
+  if ! echo "$resp" | jq -e '.id' >/dev/null 2>&1; then
+    api_fail "could not update endpoint $endpoint_id" "$resp"
+    if echo "$resp" | jq -e '.status == 404' >/dev/null 2>&1; then
+      cat >&2 <<HINT
+
+Endpoint $endpoint_id does not exist on this RunPod account (the script's defaults are the
+maintainer's endpoints). Either point at one of your own:
+  <NAME>_ENDPOINT_ID=<your endpoint id> $0 <command>
+or have the script create a new endpoint by setting the ID to empty:
+  <NAME>_ENDPOINT_ID= $0 <command>
+where <NAME> is CODING, HA or GEMMA.
+HINT
+    fi
+    return 1
+  fi
+  echo "  endpoint updated."
+}
+
+# create_endpoint <name> <template-id> <scaling-file>; prints the new endpoint ID on stdout.
+create_endpoint() {
+  local name="$1" template_id="$2" scaling_file="$3" body resp id
+  body=$(scaling_v2 "$scaling_file" \
+    | jq -c --arg n "$name" --arg tid "$template_id" --argjson gpu "$ENDPOINT_GPU_JSON" \
+      '. + {name: $n, type: "QUEUE", templateId: $tid, gpu: $gpu}')
+  resp=$(auth -X POST "$API/serverless" -d "$body")
+  id=$(echo "$resp" | jq -r '.id // empty')
+  if [ -z "$id" ]; then
+    api_fail "endpoint creation failed" "$resp"
+    return 1
+  fi
+  echo "$id"
+}
+
+# ensure_endpoint <ID-var-name> <name> <template-id> <scaling-file>
+# Updates the endpoint in <ID-var-name>, or creates one when that variable is empty.
+ensure_endpoint() {
+  local var="$1" name="$2" template_id="$3" scaling_file="$4" id
+  if [ -z "${!var}" ]; then
+    id=$(create_endpoint "$name" "$template_id" "$scaling_file") || return 1
+    printf -v "$var" '%s' "$id"
+    echo "Created endpoint $id. Reuse it on later runs with:  export $var=$id"
+  else
+    update_endpoint "${!var}" "$template_id" "$scaling_file"
+  fi
 }
 
 wait_for_worker() {
@@ -173,7 +228,7 @@ EOF
     exit 1
   fi
   echo "Created template: $template_id"
-  update_endpoint "$CODING_ENDPOINT_ID" "$template_id" "$ROOT/models/coding-agent/endpoint-scaling.json"
+  ensure_endpoint CODING_ENDPOINT_ID coding-agent "$template_id" "$ROOT/models/coding-agent/endpoint-scaling.json"
   purge_queue "$CODING_ENDPOINT_ID" | jq -r '.removed // 0' | xargs -I{} echo "Purged {} queued jobs"
   wait_for_worker "$CODING_ENDPOINT_ID" "qwen3.8-27b" 1800
   echo "Coding endpoint ready. Update models/coding-agent/README.md template id to: $template_id"
@@ -204,7 +259,7 @@ print(json.dumps({
     exit 1
   fi
   echo "Created template: $template_id"
-  update_endpoint "$HA_ENDPOINT_ID" "$template_id" "$ROOT/models/home-assistant/endpoint-scaling.json"
+  ensure_endpoint HA_ENDPOINT_ID home-assistant "$template_id" "$ROOT/models/home-assistant/endpoint-scaling.json"
   wait_for_worker "$HA_ENDPOINT_ID" "qwen3-8b-ha" 900
   echo "HA endpoint ready. Update models/home-assistant/README.md template id to: $template_id"
 }
@@ -239,18 +294,7 @@ PYEOF
   template_id=$(create_template "chat-heretic-vllm-$(date +%Y%m%d-%H%M%S)" "$env_json" "$CODING_VLLM_IMAGE" 100)
   [ -n "$template_id" ] || { echo "Failed to create chat-heretic template" >&2; exit 1; }
   echo "Created template: $template_id"
-  if [ -z "$GEMMA_ENDPOINT_ID" ]; then
-    local body resp
-    body=$(scaling_v2 "$ROOT/models/chat-heretic/endpoint-scaling.json" \
-      | jq -c --arg tid "$template_id" --argjson gpu "$GEMMA_GPU_JSON" \
-        '. + {name: "chat-heretic", type: "QUEUE", templateId: $tid, gpu: $gpu}')
-    resp=$(auth -X POST "$API/serverless" -d "$body")
-    GEMMA_ENDPOINT_ID=$(echo "$resp" | jq -r '.id // empty')
-    [ -n "$GEMMA_ENDPOINT_ID" ] || { echo "Endpoint creation failed: $resp" >&2; exit 1; }
-    echo "Created endpoint: $GEMMA_ENDPOINT_ID  <-- set GEMMA_ENDPOINT_ID in this script and models/chat-heretic/run_tests.sh"
-  else
-    update_endpoint "$GEMMA_ENDPOINT_ID" "$template_id" "$ROOT/models/chat-heretic/endpoint-scaling.json"
-  fi
+  ensure_endpoint GEMMA_ENDPOINT_ID chat-heretic "$template_id" "$ROOT/models/chat-heretic/endpoint-scaling.json"
   wait_for_worker "$GEMMA_ENDPOINT_ID" "gemma-4-31b-heretic" 1800
   echo "chat-heretic ready. Update models/chat-heretic/README.md template id to: $template_id"
 }

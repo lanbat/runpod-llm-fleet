@@ -3,7 +3,7 @@
 # Requires: RUNPOD_API_KEY exported, python3 on PATH.
 set -u
 
-ENDPOINT_ID="0y3ptl2r9oachs"
+ENDPOINT_ID="${HA_ENDPOINT_ID:-0y3ptl2r9oachs}"
 BASE="https://api.runpod.ai/v2/${ENDPOINT_ID}"
 
 PASS=0
