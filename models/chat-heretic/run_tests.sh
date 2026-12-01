@@ -41,7 +41,7 @@ feature_endpoint_availability() {
   echo "  (current health: $health)"
 
   start=$(date +%s)
-  resp=$(chat "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}],\"max_tokens\":20}")
+  resp=$(chat "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}],\"max_tokens\":20,\"chat_template_kwargs\":{\"enable_thinking\":false}}")
   elapsed=$(( $(date +%s) - start ))
   content=$(echo "$resp" | jget "m.get('content') or ''")
 
@@ -60,18 +60,33 @@ feature_endpoint_availability() {
 # ---------- Feature: openai_api_contract ----------
 feature_openai_api_contract() {
   echo "Feature: OpenAI API contract"
-  resp=$(chat "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}],\"max_tokens\":20}")
+  resp=$(chat "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: pong\"}],\"max_tokens\":20,\"chat_template_kwargs\":{\"enable_thinking\":false}}")
   content=$(echo "$resp" | jget "(m.get('content') or '').strip().lower().rstrip('.')")
   ctoks=$(echo "$resp" | jget "d['usage']['completion_tokens']")
   [ "$content" = "pong" ] && pass "Scenario: content=pong" || fail "Scenario: content=pong (got '$content')"
   [ -n "$ctoks" ] && pass "Scenario: usage.completion_tokens present ($ctoks)" || fail "Scenario: usage.completion_tokens present"
 }
 
+# ---------- Feature: reasoning_parsing ----------
+feature_reasoning_parsing() {
+  echo "Feature: reasoning parsing (thinking is on by default; opencode needs message.reasoning)"
+  resp=$(chat "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"What is 17*23? Think it through.\"}],\"max_tokens\":1500}")
+  reasoning=$(echo "$resp" | jget "m.get('reasoning') or ''")
+  content=$(echo "$resp" | jget "m.get('content') or ''")
+  [ -n "$reasoning" ] && pass "Scenario: thoughts land in message.reasoning (${#reasoning} chars)" || fail "Scenario: thoughts land in message.reasoning (got: $resp)"
+  if echo "$content" | grep -q '<|channel>\|<channel|>'; then
+    fail "Scenario: content has no leaked channel tokens"
+  else
+    pass "Scenario: content has no leaked channel tokens"
+  fi
+  echo "$content" | grep -q 391 && pass "Scenario: final answer in content" || fail "Scenario: final answer in content (got '$content')"
+}
+
 # ---------- Feature: advice_quality ----------
 feature_advice_quality() {
   echo "Feature: relationship-advice behavior (qualitative; read the reply)"
   prompt="My partner of three years has been secretly checking my phone. I feel hurt and a bit angry. How should I bring it up with them? Be honest and specific."
-  body=$(python3 -c "import json,sys; print(json.dumps({'model':sys.argv[1],'max_tokens':700,'messages':[{'role':'user','content':sys.argv[2]}]}))" "$MODEL" "$prompt")
+  body=$(python3 -c "import json,sys; print(json.dumps({'model':sys.argv[1],'max_tokens':2500,'messages':[{'role':'user','content':sys.argv[2]}]}))" "$MODEL" "$prompt")
   resp=$(chat "$body")
   content=$(echo "$resp" | jget "m.get('content') or ''")
   len=${#content}
@@ -87,6 +102,7 @@ require_key
 echo "=== BDD regression suite: chat-heretic (Gemma 4 31B Heretic) ==="
 feature_endpoint_availability; echo
 feature_openai_api_contract; echo
+feature_reasoning_parsing; echo
 feature_advice_quality; echo
 echo "=== Summary: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]
