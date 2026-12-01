@@ -7,6 +7,14 @@ KEY_FILE="${HOME}/.config/envman/RUNPOD.key"
 GLOBAL_CONFIG="${HOME}/.config/opencode/opencode.jsonc"
 failures=0
 
+# Check the endpoint opencode will actually use: CODING_ENDPOINT_ID if set, else the one in the
+# installed provider config, else the maintainer's default.
+ENDPOINT_ID="${CODING_ENDPOINT_ID:-}"
+if [ -z "$ENDPOINT_ID" ] && [ -f "$GLOBAL_CONFIG" ]; then
+  ENDPOINT_ID=$(grep -o '/v2/[A-Za-z0-9]*/openai' "$GLOBAL_CONFIG" | head -1 | cut -d/ -f3 || true)
+fi
+ENDPOINT_ID="${ENDPOINT_ID:-h8ins1a7nls350}"
+
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
@@ -91,12 +99,12 @@ fi
 
 if [ -f "$KEY_FILE" ]; then
   http_code=$(curl -sS -o /tmp/runpod-health.json -w '%{http_code}' --max-time 30 \
-    "https://api.runpod.ai/v2/h8ins1a7nls350/health" \
+    "https://api.runpod.ai/v2/${ENDPOINT_ID}/health" \
     -H "Authorization: Bearer $(cat "$KEY_FILE")" || echo "000")
   if [ "$http_code" = "200" ]; then
-    pass "RunPod health endpoint returns 200"
+    pass "RunPod health endpoint returns 200 (endpoint $ENDPOINT_ID)"
   elif [ "$http_code" = "401" ]; then
-    fail "RunPod returned 401 Unauthorized — key file is empty or invalid"
+    fail "RunPod returned 401 for endpoint $ENDPOINT_ID — key file is empty/invalid, or the endpoint isn't on this key's account (re-run setup-opencode.sh with CODING_ENDPOINT_ID=<your endpoint id>)"
   else
     fail "RunPod health check returned HTTP $http_code"
   fi

@@ -6,7 +6,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GLOBAL_CONFIG="${HOME}/.config/opencode/opencode.jsonc"
 GLOBAL_RUNTIME="${HOME}/.config/opencode/opencode.json"
 
-echo "=== RunPod opencode setup ==="
+# opencode-config.jsonc ships the maintainer's endpoint ID. Set CODING_ENDPOINT_ID to use your own:
+#   CODING_ENDPOINT_ID=<your endpoint id> ./scripts/setup-opencode.sh
+DEFAULT_ENDPOINT_ID="h8ins1a7nls350"
+ENDPOINT_ID="${CODING_ENDPOINT_ID:-$DEFAULT_ENDPOINT_ID}"
+
+echo "=== RunPod opencode setup (endpoint $ENDPOINT_ID) ==="
 
 if ! command -v opencode >/dev/null 2>&1; then
   echo "opencode CLI not found. Install with: npm install -g @opencode/cli" >&2
@@ -16,7 +21,7 @@ fi
 echo "opencode $(opencode --version)"
 
 mkdir -p "${HOME}/.config/opencode"
-cp "$ROOT/opencode-config.jsonc" "$GLOBAL_CONFIG"
+sed "s#/v2/${DEFAULT_ENDPOINT_ID}/#/v2/${ENDPOINT_ID}/#g" "$ROOT/opencode-config.jsonc" > "$GLOBAL_CONFIG"
 echo "Installed $GLOBAL_CONFIG"
 cp "$ROOT/opencode-runtime.json" "$GLOBAL_RUNTIME"
 echo "Installed $GLOBAL_RUNTIME"
@@ -26,11 +31,12 @@ echo "Installed $GLOBAL_RUNTIME"
 echo ""
 echo "Checking RunPod endpoint auth..."
 if curl -sf --max-time 30 \
-  "https://api.runpod.ai/v2/h8ins1a7nls350/health" \
+  "https://api.runpod.ai/v2/${ENDPOINT_ID}/health" \
   -H "Authorization: Bearer $(cat "${HOME}/.config/envman/RUNPOD.key")" >/dev/null; then
   echo "RunPod health check: OK"
 else
-  echo "RunPod health check failed (key may be invalid or endpoint cold-starting)." >&2
+  echo "RunPod health check failed for endpoint $ENDPOINT_ID: the key may be invalid, the endpoint" >&2
+  echo "may not be on this RunPod account (set CODING_ENDPOINT_ID to yours), or it is cold-starting." >&2
   exit 1
 fi
 

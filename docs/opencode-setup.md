@@ -3,6 +3,13 @@
 This guide covers installing and using [OpenCode](https://opencode.ai) with the
 `coding-agent` RunPod endpoint (`qwen3.8-27b` on endpoint `h8ins1a7nls350`).
 
+> **Using your own RunPod account?** `h8ins1a7nls350` is the maintainer's endpoint; your key
+> can't reach it (the health check returns 401). Deploy your own with
+> `CODING_ENDPOINT_ID= ./scripts/deploy-fleet.sh coding` (see the README), then install the
+> config pointed at it:
+> `CODING_ENDPOINT_ID=<your endpoint id> ./scripts/setup-opencode.sh`.
+> `validate-opencode.sh` checks whichever endpoint the installed config uses.
+
 ## Recommended setup (Cursor-like UX, RunPod Qwen model)
 
 Global defaults live in `~/.config/opencode/opencode.json`:
